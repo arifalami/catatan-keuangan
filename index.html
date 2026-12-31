@@ -303,29 +303,20 @@
 
 
 
-<button id="scanFab" class="scan-fab" type="button" onclick="openReceiptScan()" aria-label="Scan struk belanja" style="display:none">
-  <svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10M7 9h10M7 15h6"/></svg> Scan struk
+<button id="scanFab" class="scan-fab" type="button" onclick="openReceiptScan()" aria-label="Scan transaksi" style="display:none">
+  <svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10M7 9h10M7 15h6"/></svg> Scan transaksi
 </button>
 <div id="scanOverlay" class="scan-overlay" role="dialog" aria-modal="true" aria-labelledby="scanTitle">
  <div class="scan-modal"><button type="button" class="scan-close" onclick="closeReceiptScan()" aria-label="Tutup">×</button>
-  <h2 id="scanTitle">Scan struk belanja</h2><p class="muted small">Foto struk atau pilih gambar dari galeri. Periksa hasil pembacaan AI sebelum menyimpan.</p>
+  <h2 id="scanTitle">Scan transaksi</h2><p class="muted small">Foto atau pilih gambar bukti transaksi: struk, pesanan marketplace, invoice, tagihan, kuitansi, atau bukti transfer. AI akan memisahkan setiap transaksi yang ditemukan. Periksa sebelum menyimpan.</p>
   <div class="scan-actions"><button type="button" onclick="document.getElementById('receiptCamera').click()">📷 Buka kamera</button><button type="button" onclick="document.getElementById('receiptGallery').click()">🖼️ Pilih dari galeri</button></div>
   <input id="receiptCamera" type="file" accept="image/*" capture="environment" hidden onchange="handleReceiptFile(this)">
   <input id="receiptGallery" type="file" accept="image/*" hidden onchange="handleReceiptFile(this)">
   <div id="scanStatus" class="scan-note" aria-live="polite">Belum ada gambar dipilih.</div>
   <div id="receiptReview" style="display:none">
-   <div class="scan-grid">
-    <label>Nama toko<input id="receiptMerchant" maxlength="200"></label>
-    <label>Tanggal<input id="receiptDate" type="date"></label>
-    <label>Kategori<input id="receiptCategory" value="Belanja" maxlength="100"></label>
-    <label>Metode pembayaran<input id="receiptMethod" maxlength="100" placeholder="Tunai, QRIS, debit, dll."></label>
-    <label>Subtotal (Rp)<input id="receiptSubtotal" type="number" min="0"></label>
-    <label>Pajak (Rp)<input id="receiptTax" type="number" min="0"></label>
-    <label>Diskon (Rp)<input id="receiptDiscount" type="number" min="0"></label>
-    <label>Total dibayar (Rp)<input id="receiptTotal" type="number" min="1"></label>
-   </div>
-   <div class="scan-table-wrap"><table class="scan-table"><thead><tr><th>Nama barang</th><th>Qty</th><th>Satuan</th><th>Harga satuan</th><th>Diskon</th><th>Total</th><th></th></tr></thead><tbody id="receiptItems"></tbody></table></div>
-   <div class="scan-actions"><button type="button" onclick="addReceiptItem()">+ Tambah barang</button><button type="button" class="primary" id="saveReceiptButton" onclick="saveReceiptScan()">Simpan transaksi</button></div>
+   <div class="scan-note">Periksa setiap transaksi di bawah. Satu gambar dapat berisi beberapa pesanan atau bukti pembayaran. Hanya transaksi yang sudah Anda setujui yang akan disimpan.</div>
+   <div id="scanTransactions"></div>
+   <div class="scan-actions"><button type="button" class="primary" id="saveReceiptButton" onclick="saveReceiptScan()">Simpan semua transaksi</button></div>
   </div>
   <div class="scan-actions"><button type="button" onclick="closeReceiptScan()">Tutup</button></div>
  </div>
@@ -958,34 +949,68 @@ window.addEventListener("load",()=>{const wait=()=>{if(!window.google?.accounts?
 
   document.addEventListener("keydown", event => { if (event.key === "Escape") closeEdit(); });
 
-  let receiptImageBase64 = "", receiptImageMime = "image/jpeg", receiptImageHash = "";
+  let receiptImageBase64 = "", receiptImageMime = "image/jpeg", receiptImageHash = "", scannedTransactions=[];
   function openReceiptScan(){document.getElementById('scanOverlay').style.display='flex';}
   function closeReceiptScan(){document.getElementById('scanOverlay').style.display='none';}
   function receiptMoney(v){return Math.max(0,Number(v)||0);}
-  function addReceiptItem(item={}){
-    const tr=document.createElement('tr');
-    const vals=[item.name||'',item.quantity??1,item.unit||'pcs',item.unitPrice??0,item.discount??0,item.total??0];
+  function scanField(label,value,type='text',attrs=''){return `<label>${label}<input type="${type}" value="${safe(value??'')}" ${attrs}></label>`;}
+  function addScanItem(container,item={}){
+    const tr=document.createElement('tr');const vals=[item.name||'',item.quantity??1,item.unit||'pcs',item.unitPrice??0,item.discount??0,item.total??0];
     tr.innerHTML=vals.map((v,i)=>`<td><input ${i===0?'type="text" maxlength="200"':'type="number" min="0" step="any"'} value="${safe(v)}" aria-label="${['Nama barang','Qty','Satuan','Harga satuan','Diskon','Total'][i]}"></td>`).join('')+'<td><button type="button" aria-label="Hapus barang" onclick="this.closest(\'tr\').remove()">×</button></td>';
-    document.getElementById('receiptItems').appendChild(tr);
+    container.appendChild(tr);
+  }
+  function renderScanTransactions(list){
+    const root=document.getElementById('scanTransactions');root.innerHTML='';scannedTransactions=list.map((t,i)=>({...t,items:Array.isArray(t.items)?t.items:[]}));
+    scannedTransactions.forEach((t,i)=>{
+      const card=document.createElement('section');card.className='card';card.style.cssText='border:1px solid #dce7df;border-radius:14px;padding:14px;margin:12px 0';
+      const itemsHtml=t.items.map(()=>'<tr></tr>').join('');
+      card.innerHTML=`<h3 style="margin:0 0 10px">Transaksi ${i+1}</h3><div class="scan-grid">
+       ${scanField('Nama toko / pihak / keterangan',t.description||t.merchant||'')}
+       ${scanField('Tanggal',t.date||'','date')}
+       <label>Jenis transaksi<select data-k="type"><option value="pengeluaran">Pengeluaran</option><option value="pemasukan">Pemasukan</option><option value="transfer">Transfer</option><option value="perlu_diperiksa">Belum jelas</option></select></label>
+       ${scanField('Kategori',t.category||'Lainnya')}${scanField('Metode pembayaran',t.method||'')}
+       ${scanField('Nominal akhir (Rp)',t.amount??0,'number','min="1"')}
+       ${scanField('Subtotal (Rp)',t.subtotal??0,'number','min="0"')}${scanField('Pajak (Rp)',t.tax??0,'number','min="0"')}${scanField('Diskon (Rp)',t.discount??0,'number','min="0"')}
+       ${scanField('Catatan',t.notes||'')}
+       </div><div class="scan-table-wrap"><table class="scan-table"><thead><tr><th>Nama barang/jasa</th><th>Qty</th><th>Satuan</th><th>Harga satuan</th><th>Diskon</th><th>Total</th><th></th></tr></thead><tbody data-items>${itemsHtml}</tbody></table></div>
+       <div class="scan-actions"><button type="button" data-add-item>+ Tambah rincian</button><button type="button" data-remove-transaction>Hapus transaksi ini</button></div><p class="muted small">Keyakinan AI: ${safe(t.confidence||'rendah')}. Data tetap bisa diedit sebelum disimpan.</p>`;
+      const select=card.querySelector('select[data-k="type"]');select.value=['pengeluaran','pemasukan','transfer','perlu_diperiksa'].includes(t.type)?t.type:'perlu_diperiksa';
+      const tbody=card.querySelector('[data-items]');t.items.forEach(it=>addScanItem(tbody,it));
+      card.querySelector('[data-add-item]').onclick=()=>addScanItem(tbody,{});card.querySelector('[data-remove-transaction]').onclick=()=>{card.remove();};root.appendChild(card);
+    });
+    document.getElementById('saveReceiptButton').textContent=`Simpan ${list.length} transaksi`;
   }
   async function compressReceipt(file){
     const image=await new Promise((resolve,reject)=>{const im=new Image(),url=URL.createObjectURL(file);im.onload=()=>{URL.revokeObjectURL(url);resolve(im)};im.onerror=reject;im.src=url;});
     const scale=Math.min(1,1800/Math.max(image.width,image.height));const canvas=document.createElement('canvas');canvas.width=Math.round(image.width*scale);canvas.height=Math.round(image.height*scale);canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);return await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.82));
   }
   async function handleReceiptFile(input){
-    const file=input.files?.[0];if(!file)return;const status=document.getElementById('scanStatus');const review=document.getElementById('receiptReview');review.style.display='none';status.textContent='Menyiapkan gambar…';
-    try{const blob=await compressReceipt(file);if(blob.size>7*1024*1024)throw new Error('Ukuran gambar masih terlalu besar. Pilih foto dengan resolusi lebih rendah.');receiptImageMime='image/jpeg';receiptImageBase64=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(blob)});
-      status.textContent='Membaca struk dengan AI…';const result=await apiRequest('analyzeReceipt',{imageBase64:receiptImageBase64,mimeType:receiptImageMime},75000);
-      if(result.duplicate)throw new Error('Struk ini tampaknya sudah pernah dicatat. '+(result.message||''));receiptImageHash=result.imageHash||'';const d=result.receipt||{};
-      document.getElementById('receiptMerchant').value=d.merchant||'Toko';document.getElementById('receiptDate').value=d.date||new Date().toISOString().slice(0,10);document.getElementById('receiptCategory').value=d.category||'Belanja';document.getElementById('receiptMethod').value=d.method||'';document.getElementById('receiptSubtotal').value=d.subtotal??'';document.getElementById('receiptTax').value=d.tax??0;document.getElementById('receiptDiscount').value=d.discount??0;document.getElementById('receiptTotal').value=d.total??'';
-      document.getElementById('receiptItems').innerHTML='';(d.items||[]).forEach(addReceiptItem);if(!(d.items||[]).length)addReceiptItem();review.style.display='block';status.textContent='Hasil AI sudah siap. Periksa nama barang, jumlah, dan nominal sebelum menyimpan.';
-    }catch(e){status.textContent='Gagal membaca struk: '+e.message;}finally{input.value='';}
+    const file=input.files?.[0];if(!file)return;const status=document.getElementById('scanStatus'),review=document.getElementById('receiptReview');review.style.display='none';status.textContent='Menyiapkan gambar…';
+    try{
+      const blob=await compressReceipt(file);if(blob.size>7*1024*1024)throw new Error('Ukuran gambar masih terlalu besar. Pilih foto dengan resolusi lebih rendah.');
+      receiptImageMime='image/jpeg';receiptImageBase64=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(blob)});
+      status.textContent='Menganalisis semua bukti dan memisahkan transaksi dengan AI…';
+      const result=await apiRequest('analyzeReceipt',{imageBase64:receiptImageBase64,mimeType:receiptImageMime},75000);
+      if(result.duplicate)throw new Error('Gambar ini tampaknya sudah pernah dicatat. '+(result.message||''));
+      receiptImageHash=result.imageHash||'';const tx=result.transactions||[];if(!tx.length)throw new Error('Tidak ditemukan transaksi yang bisa ditinjau.');
+      renderScanTransactions(tx);review.style.display='block';status.textContent=`AI menemukan ${tx.length} transaksi. Periksa satu per satu sebelum menyimpan.`;
+    }catch(e){status.textContent='Gagal membaca gambar: '+e.message;}finally{input.value='';}
+  }
+  function collectScanTransactions(){
+    return [...document.querySelectorAll('#scanTransactions section')].map(card=>{
+      const labels=[...card.querySelectorAll('.scan-grid label')],get=i=>labels[i]?.querySelector('input,select')?.value||'';
+      const items=[...card.querySelectorAll('[data-items] tr')].map(tr=>{const v=[...tr.querySelectorAll('input')].map(x=>x.value);return {name:(v[0]||'').trim(),quantity:Number(v[1]),unit:v[2]||'pcs',unitPrice:Number(v[3]),discount:Number(v[4])||0,total:Number(v[5])};}).filter(x=>x.name);
+      return {description:get(0).trim(),date:get(1),type:card.querySelector('select[data-k="type"]').value,category:get(3).trim()||'Lainnya',method:get(4).trim(),amount:receiptMoney(get(5)),subtotal:receiptMoney(get(6)),tax:receiptMoney(get(7)),discount:receiptMoney(get(8)),notes:get(9),items,confidence:'sedang'};
+    });
   }
   async function saveReceiptScan(){
-    const btn=document.getElementById('saveReceiptButton');const items=[...document.querySelectorAll('#receiptItems tr')].map(tr=>{const v=[...tr.querySelectorAll('input')].map(x=>x.value);return {name:v[0].trim(),quantity:Number(v[1]),unit:v[2],unitPrice:Number(v[3]),discount:Number(v[4]),total:Number(v[5])};}).filter(x=>x.name);
-    const payload={merchant:document.getElementById('receiptMerchant').value.trim(),date:document.getElementById('receiptDate').value,category:document.getElementById('receiptCategory').value.trim()||'Belanja',method:document.getElementById('receiptMethod').value.trim(),subtotal:receiptMoney(document.getElementById('receiptSubtotal').value),tax:receiptMoney(document.getElementById('receiptTax').value),discount:receiptMoney(document.getElementById('receiptDiscount').value),total:receiptMoney(document.getElementById('receiptTotal').value),items,imageHash:receiptImageHash};
-    if(!payload.merchant||!payload.date||!payload.total||!items.length||items.some(x=>!x.quantity||x.quantity<0||x.unitPrice<0||x.total<0)){alert('Periksa toko, tanggal, total, dan rincian barang.');return;}
-    btn.disabled=true;btn.textContent='Menyimpan…';try{const r=await apiRequest('saveReceiptTransaction',payload);document.getElementById('scanStatus').textContent='Struk berhasil disimpan.';closeReceiptScan();await init(r.month);alert('Transaksi struk berhasil disimpan.');}catch(e){document.getElementById('scanStatus').textContent='Gagal menyimpan: '+e.message;alert('Gagal menyimpan: '+e.message);}finally{btn.disabled=false;btn.textContent='Simpan transaksi';}
+    const btn=document.getElementById('saveReceiptButton'),transactions=collectScanTransactions();
+    if(!transactions.length||transactions.some(t=>!t.description||!t.date||!t.amount||!['pengeluaran','pemasukan','transfer'].includes(t.type))){alert('Periksa nama/keterangan, tanggal, jenis transaksi, dan nominal setiap transaksi.');return;}
+    if(transactions.some(t=>t.items.some(x=>!x.quantity||x.quantity<=0||x.unitPrice<0||x.total<0))){alert('Periksa jumlah dan nominal rincian barang/jasa.');return;}
+    btn.disabled=true;btn.textContent='Menyimpan…';
+    try{const r=await apiRequest('saveReceiptTransaction',{transactions,imageHash:receiptImageHash},75000);if(r.duplicate)throw new Error(r.message||'Gambar sudah pernah disimpan.');document.getElementById('scanStatus').textContent=`Berhasil menyimpan ${r.count} transaksi.`;closeReceiptScan();await init(r.months?.[0]);alert(`${r.count} transaksi berhasil disimpan.`);}
+    catch(e){document.getElementById('scanStatus').textContent='Gagal menyimpan: '+e.message;alert('Gagal menyimpan: '+e.message);}
+    finally{btn.disabled=false;btn.textContent='Simpan semua transaksi';}
   }
 
 </script>
