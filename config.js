@@ -1,4 +1,4 @@
-// Isi URL Worker setelah deployment, contoh: https://catatan-keuangan-api.NAMA_AKUN.workers.dev
 window.CATATAN_CONFIG = {
-  apiUrl: "https://catatan-keuangan-api.arifalami96.workers.dev"
+  apiUrl: "https://catatan-keuangan-api.arifalami96.workers.dev/",
+  googleClientId: "546842487916-a9sdiom14g7oi1lmt5uqi1ir2ohk33gd.apps.googleusercontent.com"
 };
