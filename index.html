@@ -190,7 +190,14 @@
   </style>
 </head>
 <body>
-<main>
+<section id="loginGate" style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#f5f8f6">
+  <div style="width:min(100%,430px);padding:30px;background:white;border:1px solid #e3ebe5;border-radius:22px;text-align:center;box-shadow:0 8px 28px rgba(23,65,42,.055)">
+    <div style="font-size:36px;margin-bottom:10px">💰</div><h1 style="font-size:25px;margin-bottom:8px">Catatan Keuangan</h1>
+    <p style="color:#718078;margin-bottom:22px">Login dengan akun Google untuk membuka catatan keuangan pribadi Anda.</p>
+    <div id="googleSignIn"></div><p id="loginMessage" style="font-size:12px;color:#c74444;margin-top:14px"></p>
+  </div>
+</section>
+<main id="appShell" style="display:none">
   <header>
     <div class="brand-row">
       <span class="brand-mark" aria-hidden="true">↗</span>
@@ -200,6 +207,11 @@
       </div>
     </div>
     <button type="button" onclick="init(document.getElementById('month').value)">↻ Muat ulang</button>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end">
+      <span id="accountLabel" class="muted small"></span>
+      <button id="adminUsersButton" class="hidden" type="button" onclick="openAdminUsers()">Kelola pengguna</button>
+      <button type="button" onclick="signOutGoogle()">Keluar</button>
+    </div>
   </header>
 
   <section class="period-block">
@@ -253,40 +265,27 @@
 
 <script src="./config.js"></script>
 <script>
-/* Adapter kompatibilitas: mempertahankan kode UI lama, mengganti google.script.run dengan Worker API. */
-(function () {
-  const calls = {
-    getAvailableMonths: () => ({action:"getAvailableMonths",args:{}}),
-    getDashboardData: (month) => ({action:"getDashboardData",args:{month}}),
-    getTrashData: () => ({action:"getTrashData",args:{}}),
-    updateTransactionStatus: (id,newStatus) => ({action:"updateTransactionStatus",args:{id,newStatus}}),
-    addManualTransaction: (updates) => ({action:"addManualTransaction",args:{updates}}),
-    editTransaction: (id,updates) => ({action:"editTransaction",args:{id,updates}}),
-    softDeleteTransaction: (id) => ({action:"softDeleteTransaction",args:{id}}),
-    restoreTransaction: (id) => ({action:"restoreTransaction",args:{id}}),
-    permanentlyDeleteTransaction: (id) => ({action:"permanentlyDeleteTransaction",args:{id}}),
-    emptyTrash: () => ({action:"emptyTrash",args:{}})
-  };
-  function makeRunner(success,failure) {
-    let proxy;
-    proxy=new Proxy({},{
-      get(_target,prop) {
-        if(prop==="withSuccessHandler") return fn=>makeRunner(fn,failure);
-        if(prop==="withFailureHandler") return fn=>makeRunner(success,fn);
-        if(calls[prop]) return (...args)=>{
-          const request=calls[prop](...args);
-          fetch(window.CATATAN_CONFIG.apiUrl,{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify(request)})
-            .then(async response=>{let data;try{data=await response.json();}catch(_){throw new Error("Respons backend bukan JSON.");}if(!response.ok||data?.ok===false)throw new Error(data.message||"Permintaan gagal.");return data;})
-            .then(data=>{if(success)success(data);})
-            .catch(err=>{if(failure)failure(err);else console.error(err);});
-        };
-        return undefined;
-      }
-    });
-    return proxy;
-  }
-  window.google={script:{run:makeRunner(null,null)}};
+let googleIdToken = null;
+function apiRequest(action,args={}) {
+  return fetch(window.CATATAN_CONFIG.apiUrl,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+googleIdToken},body:JSON.stringify({action,args})})
+   .then(async response=>{let data;try{data=await response.json()}catch(_){throw new Error("Respons backend bukan JSON.")};if(!response.ok||data?.ok===false)throw new Error(data.message||"Permintaan gagal.");return data;});
+}
+(function(){
+ const calls={getAvailableMonths:()=>({action:"getAvailableMonths",args:{}}),getDashboardData:month=>({action:"getDashboardData",args:{month}}),getTrashData:()=>({action:"getTrashData",args:{}}),updateTransactionStatus:(id,newStatus)=>({action:"updateTransactionStatus",args:{id,newStatus}}),addManualTransaction:updates=>({action:"addManualTransaction",args:{updates}}),editTransaction:(id,updates)=>({action:"editTransaction",args:{id,updates}}),softDeleteTransaction:id=>({action:"softDeleteTransaction",args:{id}}),restoreTransaction:id=>({action:"restoreTransaction",args:{id}}),permanentlyDeleteTransaction:id=>({action:"permanentlyDeleteTransaction",args:{id}}),emptyTrash:()=>({action:"emptyTrash",args:{}})};
+ function makeRunner(success,failure){return new Proxy({}, {get(_t,prop){if(prop==="withSuccessHandler")return fn=>makeRunner(fn,failure);if(prop==="withFailureHandler")return fn=>makeRunner(success,fn);if(calls[prop])return (...args)=>{const req=calls[prop](...args);apiRequest(req.action,req.args).then(data=>success&&success(data)).catch(err=>failure?failure(err):console.error(err));};}})}
+ window.google=window.google||{};window.google.script={run:makeRunner(null,null)};
 })();
+function handleGoogleCredential(response){googleIdToken=response.credential;apiRequest("getMe").then(me=>{document.getElementById("loginGate").style.display="none";document.getElementById("appShell").style.display="block";document.getElementById("accountLabel").textContent=me.name+" · "+me.email;document.getElementById("adminUsersButton").classList.toggle("hidden",me.role!=="Admin");init();}).catch(err=>{googleIdToken=null;document.getElementById("loginMessage").textContent=err.message;});}
+function signOutGoogle(){googleIdToken=null;document.getElementById("appShell").style.display="none";document.getElementById("loginGate").style.display="flex";document.getElementById("loginMessage").textContent="Anda telah keluar. Login kembali untuk melanjutkan.";}
+function openAdminUsers(){document.getElementById("adminOverlay").classList.remove("hidden");loadAdminUsers();}
+function closeAdminUsers(){document.getElementById("adminOverlay").classList.add("hidden");}
+function loadAdminUsers(){const box=document.getElementById("adminUsersContent");box.textContent="Memuat…";apiRequest("adminListUsers").then(d=>{box.innerHTML='<div style="overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left;padding:8px">Pengguna</th><th style="text-align:left;padding:8px">Peran</th><th style="text-align:left;padding:8px">Status</th><th style="padding:8px">Aksi</th></tr></thead><tbody>'+d.users.map(u=>'<tr style="border-top:1px solid #e3ebe5"><td style="padding:8px">'+safe(u.name)+'<br><span class="muted small">'+safe(u.email)+'</span></td><td style="padding:8px">'+safe(u.role)+'</td><td style="padding:8px">'+safe(u.status)+'</td><td style="padding:8px">'+(u.role==="Admin"?'—':'<button type="button" data-user="'+safe(u.id)+'" data-status="'+(u.status==="Active"?'Suspended':'Active')+'" onclick="changeUserStatus(this)">'+(u.status==="Active"?'Tangguhkan':'Aktifkan')+'</button>')+'</td></tr>').join('')+'</tbody></table></div>';}).catch(e=>box.textContent="Gagal memuat pengguna: "+e.message);}
+function runLegacyMigration(){if(!confirm("Pindahkan semua transaksi lama yang belum memiliki User ID ke akun Admin ini? Proses hanya boleh dilakukan satu kali."))return;apiRequest("migrateLegacyData").then(d=>{alert("Migrasi selesai. "+d.count+" baris transaksi dipindahkan.");}).catch(e=>alert(e.message));}
+function changeUserStatus(button){const status=button.dataset.status,userId=button.dataset.user;if(!confirm((status==="Suspended"?"Tangguhkan":"Aktifkan")+" akun ini?"))return;apiRequest("adminSetUserStatus",{userId,status}).then(loadAdminUsers).catch(e=>alert(e.message));}
+</script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script>
+window.addEventListener("load",()=>{const wait=()=>{if(!window.google?.accounts?.id){setTimeout(wait,100);return;}google.accounts.id.initialize({client_id:window.CATATAN_CONFIG.googleClientId,callback:handleGoogleCredential,auto_select:false});google.accounts.id.renderButton(document.getElementById("googleSignIn"),{theme:"outline",size:"large",shape:"pill",text:"signin_with",width:280});};wait();});
 </script>
 <script>
   let allItems = [];
@@ -341,7 +340,7 @@
 
     if (!window.google || !google.script || !google.script.run) {
       setDashboardStatus(
-        "Koneksi API tidak tersedia. Periksa URL Worker pada config.js dan pengaturan Cloudflare Access.",
+        "Koneksi API tidak tersedia. Periksa URL Worker, konfigurasi OAuth, dan koneksi internet.",
         "Koneksi backend tidak tersedia"
       );
       return;
@@ -883,7 +882,6 @@
   }
 
   document.addEventListener("keydown", event => { if (event.key === "Escape") closeEdit(); });
-  init();
 </script>
 </body>
 </html>
