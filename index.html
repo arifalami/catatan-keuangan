@@ -196,6 +196,18 @@
       .modal-actions button { width:100%; }
     }
     @media (prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto !important; transition:none !important; } }
+  
+    .scan-fab{position:fixed;right:22px;bottom:24px;z-index:900;background:#176b45;color:#fff;border:0;border-radius:999px;padding:15px 20px;font-weight:700;box-shadow:0 8px 24px #17412a35;display:flex;gap:9px;align-items:center;cursor:pointer}
+    .scan-fab svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+    .scan-overlay{position:fixed;inset:0;background:#10251bcc;z-index:1000;display:none;align-items:center;justify-content:center;padding:16px;overflow:auto}
+    .scan-modal{background:#fff;width:min(100%,760px);max-height:94dvh;overflow:auto;border-radius:20px;padding:22px;box-shadow:0 20px 70px #0003}
+    .scan-actions{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}.scan-actions button,.scan-modal button{border-radius:10px;padding:10px 14px;border:1px solid #d8e2dc;background:#fff;cursor:pointer}
+    .scan-modal button.primary{background:#176b45;color:white;border-color:#176b45}.scan-modal button:disabled{opacity:.55;cursor:wait}
+    .scan-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.scan-grid label{font-size:12px;color:#607168}.scan-grid input,.scan-grid select{display:block;width:100%;padding:10px;border:1px solid #d8e2dc;border-radius:9px;margin-top:5px}
+    .scan-table-wrap{overflow:auto;margin-top:14px}.scan-table{width:100%;border-collapse:collapse;min-width:540px}.scan-table th,.scan-table td{padding:7px;border-bottom:1px solid #e5ebe7;text-align:left;font-size:12px}.scan-table input{width:100%;min-width:65px;padding:7px;border:1px solid #d8e2dc;border-radius:7px}
+    .scan-note{font-size:13px;color:#64746b;background:#f4f8f5;padding:11px;border-radius:10px;margin:12px 0}.scan-close{float:right;font-size:20px}
+    @media(max-width:600px){.scan-modal{padding:16px}.scan-grid{grid-template-columns:1fr}.scan-fab{right:16px;bottom:16px}}
+
   </style>
 </head>
 <body>
@@ -289,6 +301,35 @@
   </div>
 </div>
 
+
+
+<button class="scan-fab" type="button" onclick="openReceiptScan()" aria-label="Scan struk belanja">
+  <svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10M7 9h10M7 15h6"/></svg> Scan struk
+</button>
+<div id="scanOverlay" class="scan-overlay" role="dialog" aria-modal="true" aria-labelledby="scanTitle">
+ <div class="scan-modal"><button type="button" class="scan-close" onclick="closeReceiptScan()" aria-label="Tutup">×</button>
+  <h2 id="scanTitle">Scan struk belanja</h2><p class="muted small">Foto struk atau pilih gambar dari galeri. Periksa hasil pembacaan AI sebelum menyimpan.</p>
+  <div class="scan-actions"><button type="button" onclick="document.getElementById('receiptCamera').click()">📷 Buka kamera</button><button type="button" onclick="document.getElementById('receiptGallery').click()">🖼️ Pilih dari galeri</button></div>
+  <input id="receiptCamera" type="file" accept="image/*" capture="environment" hidden onchange="handleReceiptFile(this)">
+  <input id="receiptGallery" type="file" accept="image/*" hidden onchange="handleReceiptFile(this)">
+  <div id="scanStatus" class="scan-note" aria-live="polite">Belum ada gambar dipilih.</div>
+  <div id="receiptReview" style="display:none">
+   <div class="scan-grid">
+    <label>Nama toko<input id="receiptMerchant" maxlength="200"></label>
+    <label>Tanggal<input id="receiptDate" type="date"></label>
+    <label>Kategori<input id="receiptCategory" value="Belanja" maxlength="100"></label>
+    <label>Metode pembayaran<input id="receiptMethod" maxlength="100" placeholder="Tunai, QRIS, debit, dll."></label>
+    <label>Subtotal (Rp)<input id="receiptSubtotal" type="number" min="0"></label>
+    <label>Pajak (Rp)<input id="receiptTax" type="number" min="0"></label>
+    <label>Diskon (Rp)<input id="receiptDiscount" type="number" min="0"></label>
+    <label>Total dibayar (Rp)<input id="receiptTotal" type="number" min="1"></label>
+   </div>
+   <div class="scan-table-wrap"><table class="scan-table"><thead><tr><th>Nama barang</th><th>Qty</th><th>Satuan</th><th>Harga satuan</th><th>Diskon</th><th>Total</th><th></th></tr></thead><tbody id="receiptItems"></tbody></table></div>
+   <div class="scan-actions"><button type="button" onclick="addReceiptItem()">+ Tambah barang</button><button type="button" class="primary" id="saveReceiptButton" onclick="saveReceiptScan()">Simpan transaksi</button></div>
+  </div>
+  <div class="scan-actions"><button type="button" onclick="closeReceiptScan()">Tutup</button></div>
+ </div>
+</div>
 
 <script src="./config.js"></script>
 <script>
@@ -912,6 +953,37 @@ window.addEventListener("load",()=>{const wait=()=>{if(!window.google?.accounts?
   }
 
   document.addEventListener("keydown", event => { if (event.key === "Escape") closeEdit(); });
+
+  let receiptImageBase64 = "", receiptImageMime = "image/jpeg", receiptImageHash = "";
+  function openReceiptScan(){document.getElementById('scanOverlay').style.display='flex';}
+  function closeReceiptScan(){document.getElementById('scanOverlay').style.display='none';}
+  function receiptMoney(v){return Math.max(0,Number(v)||0);}
+  function addReceiptItem(item={}){
+    const tr=document.createElement('tr');
+    const vals=[item.name||'',item.quantity??1,item.unit||'pcs',item.unitPrice??0,item.discount??0,item.total??0];
+    tr.innerHTML=vals.map((v,i)=>`<td><input ${i===0?'type="text" maxlength="200"':'type="number" min="0" step="any"'} value="${safe(v)}" aria-label="${['Nama barang','Qty','Satuan','Harga satuan','Diskon','Total'][i]}"></td>`).join('')+'<td><button type="button" aria-label="Hapus barang" onclick="this.closest(\'tr\').remove()">×</button></td>';
+    document.getElementById('receiptItems').appendChild(tr);
+  }
+  async function compressReceipt(file){
+    const image=await new Promise((resolve,reject)=>{const im=new Image(),url=URL.createObjectURL(file);im.onload=()=>{URL.revokeObjectURL(url);resolve(im)};im.onerror=reject;im.src=url;});
+    const scale=Math.min(1,1800/Math.max(image.width,image.height));const canvas=document.createElement('canvas');canvas.width=Math.round(image.width*scale);canvas.height=Math.round(image.height*scale);canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);return await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.82));
+  }
+  async function handleReceiptFile(input){
+    const file=input.files?.[0];if(!file)return;const status=document.getElementById('scanStatus');const review=document.getElementById('receiptReview');review.style.display='none';status.textContent='Menyiapkan gambar…';
+    try{const blob=await compressReceipt(file);if(blob.size>7*1024*1024)throw new Error('Ukuran gambar masih terlalu besar. Pilih foto dengan resolusi lebih rendah.');receiptImageMime='image/jpeg';receiptImageBase64=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(blob)});
+      status.textContent='Membaca struk dengan AI…';const result=await apiRequest('analyzeReceipt',{imageBase64:receiptImageBase64,mimeType:receiptImageMime});
+      if(result.duplicate)throw new Error('Struk ini tampaknya sudah pernah dicatat. '+(result.message||''));receiptImageHash=result.imageHash||'';const d=result.receipt||{};
+      document.getElementById('receiptMerchant').value=d.merchant||'Toko';document.getElementById('receiptDate').value=d.date||new Date().toISOString().slice(0,10);document.getElementById('receiptCategory').value=d.category||'Belanja';document.getElementById('receiptMethod').value=d.method||'';document.getElementById('receiptSubtotal').value=d.subtotal??'';document.getElementById('receiptTax').value=d.tax??0;document.getElementById('receiptDiscount').value=d.discount??0;document.getElementById('receiptTotal').value=d.total??'';
+      document.getElementById('receiptItems').innerHTML='';(d.items||[]).forEach(addReceiptItem);if(!(d.items||[]).length)addReceiptItem();review.style.display='block';status.textContent='Hasil AI sudah siap. Periksa nama barang, jumlah, dan nominal sebelum menyimpan.';
+    }catch(e){status.textContent='Gagal membaca struk: '+e.message;}finally{input.value='';}
+  }
+  async function saveReceiptScan(){
+    const btn=document.getElementById('saveReceiptButton');const items=[...document.querySelectorAll('#receiptItems tr')].map(tr=>{const v=[...tr.querySelectorAll('input')].map(x=>x.value);return {name:v[0].trim(),quantity:Number(v[1]),unit:v[2],unitPrice:Number(v[3]),discount:Number(v[4]),total:Number(v[5])};}).filter(x=>x.name);
+    const payload={merchant:document.getElementById('receiptMerchant').value.trim(),date:document.getElementById('receiptDate').value,category:document.getElementById('receiptCategory').value.trim()||'Belanja',method:document.getElementById('receiptMethod').value.trim(),subtotal:receiptMoney(document.getElementById('receiptSubtotal').value),tax:receiptMoney(document.getElementById('receiptTax').value),discount:receiptMoney(document.getElementById('receiptDiscount').value),total:receiptMoney(document.getElementById('receiptTotal').value),items,imageHash:receiptImageHash};
+    if(!payload.merchant||!payload.date||!payload.total||!items.length||items.some(x=>!x.quantity||x.quantity<0||x.unitPrice<0||x.total<0)){alert('Periksa toko, tanggal, total, dan rincian barang.');return;}
+    btn.disabled=true;btn.textContent='Menyimpan…';try{const r=await apiRequest('saveReceiptTransaction',payload);document.getElementById('scanStatus').textContent='Struk berhasil disimpan.';closeReceiptScan();await init(r.month);alert('Transaksi struk berhasil disimpan.');}catch(e){document.getElementById('scanStatus').textContent='Gagal menyimpan: '+e.message;alert('Gagal menyimpan: '+e.message);}finally{btn.disabled=false;btn.textContent='Simpan transaksi';}
+  }
+
 </script>
 </body>
 </html>
