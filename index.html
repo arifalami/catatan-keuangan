@@ -336,9 +336,13 @@
 let googleIdToken = null;
 let googleDriveAccessToken = null;
 let googleDriveTokenClient = null;
-function apiRequest(action,args={}) {
-  return fetch(window.CATATAN_CONFIG.apiUrl,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+googleIdToken},body:JSON.stringify({action,args})})
-   .then(async response=>{let data;try{data=await response.json()}catch(_){throw new Error("Respons backend bukan JSON.")};if(!response.ok||data?.ok===false)throw new Error(data.message||"Permintaan gagal.");return data;});
+function apiRequest(action,args={},timeoutMs=0) {
+  const controller=timeoutMs?new AbortController():null;
+  const timer=controller?setTimeout(()=>controller.abort(),timeoutMs):null;
+  return fetch(window.CATATAN_CONFIG.apiUrl,{method:"POST",signal:controller?.signal,headers:{"Content-Type":"application/json","Authorization":"Bearer "+googleIdToken},body:JSON.stringify({action,args})})
+   .then(async response=>{let data;try{data=await response.json()}catch(_){throw new Error("Respons backend bukan JSON.")};if(!response.ok||data?.ok===false)throw new Error(data.message||"Permintaan gagal.");return data;})
+   .catch(error=>{if(error.name==="AbortError")throw new Error("Permintaan scan melewati batas waktu 75 detik. Periksa koneksi dan coba lagi.");throw error;})
+   .finally(()=>{if(timer)clearTimeout(timer);});
 }
 (function(){
  const calls={getAvailableMonths:()=>({action:"getAvailableMonths",args:{}}),getDashboardData:month=>({action:"getDashboardData",args:{month}}),getTrashData:()=>({action:"getTrashData",args:{}}),updateTransactionStatus:(id,newStatus)=>({action:"updateTransactionStatus",args:{id,newStatus}}),addManualTransaction:updates=>({action:"addManualTransaction",args:{updates}}),editTransaction:(id,updates)=>({action:"editTransaction",args:{id,updates}}),softDeleteTransaction:id=>({action:"softDeleteTransaction",args:{id}}),restoreTransaction:id=>({action:"restoreTransaction",args:{id}}),permanentlyDeleteTransaction:id=>({action:"permanentlyDeleteTransaction",args:{id}}),emptyTrash:()=>({action:"emptyTrash",args:{}})};
@@ -971,7 +975,7 @@ window.addEventListener("load",()=>{const wait=()=>{if(!window.google?.accounts?
   async function handleReceiptFile(input){
     const file=input.files?.[0];if(!file)return;const status=document.getElementById('scanStatus');const review=document.getElementById('receiptReview');review.style.display='none';status.textContent='Menyiapkan gambar…';
     try{const blob=await compressReceipt(file);if(blob.size>7*1024*1024)throw new Error('Ukuran gambar masih terlalu besar. Pilih foto dengan resolusi lebih rendah.');receiptImageMime='image/jpeg';receiptImageBase64=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(blob)});
-      status.textContent='Membaca struk dengan AI…';const result=await apiRequest('analyzeReceipt',{imageBase64:receiptImageBase64,mimeType:receiptImageMime});
+      status.textContent='Membaca struk dengan AI…';const result=await apiRequest('analyzeReceipt',{imageBase64:receiptImageBase64,mimeType:receiptImageMime},75000);
       if(result.duplicate)throw new Error('Struk ini tampaknya sudah pernah dicatat. '+(result.message||''));receiptImageHash=result.imageHash||'';const d=result.receipt||{};
       document.getElementById('receiptMerchant').value=d.merchant||'Toko';document.getElementById('receiptDate').value=d.date||new Date().toISOString().slice(0,10);document.getElementById('receiptCategory').value=d.category||'Belanja';document.getElementById('receiptMethod').value=d.method||'';document.getElementById('receiptSubtotal').value=d.subtotal??'';document.getElementById('receiptTax').value=d.tax??0;document.getElementById('receiptDiscount').value=d.discount??0;document.getElementById('receiptTotal').value=d.total??'';
       document.getElementById('receiptItems').innerHTML='';(d.items||[]).forEach(addReceiptItem);if(!(d.items||[]).length)addReceiptItem();review.style.display='block';status.textContent='Hasil AI sudah siap. Periksa nama barang, jumlah, dan nominal sebelum menyimpan.';
